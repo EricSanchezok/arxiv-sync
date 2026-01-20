@@ -8,16 +8,16 @@ Key improvements over the original:
 """
 
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Set, Tuple
+from typing import List, Optional, Tuple
 
 from .arxiv_fetcher import ArxivFetcher
 from .config import Config
 from .database import ZillizDatabase
-from .embedding_client import EmbeddingClient
 from .logger import get_logger
 from .models import ArxivPaper
+from . import siliconflow
 
 
 @dataclass
@@ -77,12 +77,9 @@ class SyncService:
             token=config.zilliz_token,
             collection_name=config.collection_name,
         )
-        self.embedding_client = EmbeddingClient(
-            api_key=config.embedding_api_key,
-            base_url=config.embedding_base_url,
-            model_name=config.embedding_model_name,
-            expected_dimension=config.embedding_dimension,
-        )
+
+        # Store embedding model name for SiliconFlow
+        self.embedding_model = config.embedding_model
 
         # Statistics
         self.stats = SyncStats()
@@ -290,33 +287,31 @@ class SyncService:
     async def _generate_embeddings(
         self, papers: List[ArxivPaper]
     ) -> List[Tuple[ArxivPaper, List[float]]]:
-        """Generate embeddings for papers concurrently."""
+        """Generate embeddings for papers using SiliconFlow."""
         if not papers:
             return []
 
         self.logger.info(f"Generating embeddings for {len(papers)} papers...")
 
-        semaphore = asyncio.Semaphore(self.config.embedding_concurrency)
+        # Extract texts for batch embedding
+        texts = [p.embedding_text for p in papers]
 
-        async def embed_paper(
-            paper: ArxivPaper,
-        ) -> Tuple[ArxivPaper, Optional[List[float]]]:
-            async with semaphore:
-                embedding = await self.embedding_client.get_embedding(
-                    paper.embedding_text
-                )
-                return paper, embedding
+        # Use SiliconFlow batch embedding
+        embeddings = await siliconflow.get_embeddings(
+            input_texts=texts,
+            model=self.embedding_model,
+            max_concurrency=self.config.embedding_concurrency,
+        )
 
-        tasks = [embed_paper(p) for p in papers]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+        if embeddings is None:
+            self.logger.error("Embedding generation failed completely")
+            return []
 
-        # Filter successful results
+        # Pair papers with their embeddings
         successful: List[Tuple[ArxivPaper, List[float]]] = []
-        for result in results:
-            if isinstance(result, Exception):
-                self.logger.warning(f"Embedding task failed: {result}")
-            elif isinstance(result, tuple) and result[1] is not None:
-                successful.append((result[0], result[1]))
+        for paper, embedding in zip(papers, embeddings):
+            if embedding is not None and isinstance(embedding, list):
+                successful.append((paper, embedding))
 
         self.logger.info(f"Generated {len(successful)}/{len(papers)} embeddings")
         return successful
@@ -344,11 +339,3 @@ class SyncService:
                 self.logger.error(f"Batch {i // batch_size + 1} failed: {e}")
 
         return total_saved
-
-    async def close(self):
-        """Clean up resources."""
-        try:
-            await self.embedding_client.close()
-            self.logger.info("Service closed")
-        except Exception as e:
-            self.logger.error(f"Error closing service: {e}")

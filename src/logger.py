@@ -4,8 +4,6 @@ Simple logger for arxiv-sync
 
 import logging
 import sys
-from datetime import datetime
-from typing import Optional
 
 
 class Logger:
