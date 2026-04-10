@@ -216,7 +216,16 @@ class ArxivSearchService:
 
     async def check_health(self) -> Dict[str, bool]:
         """
-        Check service health.
+        Check lightweight service health.
+
+        Returns:
+            Dict with process-level readiness only
+        """
+        return {"service_initialized": True}
+
+    async def check_deep_health(self) -> Dict[str, bool]:
+        """
+        Check dependency health with live functionality probes.
 
         Returns:
             Dict with component status
@@ -227,14 +236,12 @@ class ArxivSearchService:
             "reranker_available": False,
         }
 
-        # Check database by querying for one paper
         try:
             await self.database.metadata_search("id != ''", limit=1)
             health["database_connected"] = True
         except Exception as e:
             self.logger.warning(f"Database health check failed: {e}")
 
-        # Check embedding service (SiliconFlow)
         try:
             embedding = await siliconflow.get_embedding(
                 text="test",
@@ -244,7 +251,6 @@ class ArxivSearchService:
         except Exception as e:
             self.logger.warning(f"Embedding health check failed: {e}")
 
-        # Check reranker service (SiliconFlow)
         try:
             result = await siliconflow.rerank(
                 query="test",
@@ -256,3 +262,8 @@ class ArxivSearchService:
             self.logger.warning(f"Reranker health check failed: {e}")
 
         return health
+
+    async def close(self) -> None:
+        """Close search service resources."""
+        await self.database.close()
+        self.logger.info("ArxivSearchService shutdown complete")

@@ -5,8 +5,11 @@ Tests for ArXiv Search API schemas and database filters.
 from datetime import datetime, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 
 from src.api.schemas import (
+    DeepHealthResponse,
+    HealthResponse,
     PaperResult,
     SearchMode,
     SearchRequest,
@@ -188,3 +191,139 @@ class TestSearchModes:
         assert SearchMode.SEMANTIC.value == "semantic"
         assert SearchMode.METADATA.value == "metadata"
         assert SearchMode.HYBRID.value == "hybrid"
+
+
+class TestHealthSchemas:
+    """Test health response schemas."""
+
+    def test_lightweight_health_response_fields(self):
+        """Test lightweight health response creation."""
+        response = HealthResponse(
+            status="healthy",
+            version="1.0.0",
+            service_initialized=True,
+        )
+        assert response.status == "healthy"
+        assert response.version == "1.0.0"
+        assert response.service_initialized is True
+
+    def test_deep_health_response_fields(self):
+        """Test deep health response creation."""
+        response = DeepHealthResponse(
+            status="degraded",
+            version="1.0.0",
+            service_initialized=True,
+            database_connected=True,
+            embedding_available=False,
+            reranker_available=True,
+        )
+        assert response.status == "degraded"
+        assert response.service_initialized is True
+        assert response.database_connected is True
+        assert response.embedding_available is False
+        assert response.reranker_available is True
+
+
+class TestApiHealthEndpoints:
+    """Test API health endpoints and lifespan cleanup."""
+
+    def test_lightweight_health_endpoint_uses_light_check(self, monkeypatch):
+        """Test `/health` only uses the lightweight service check."""
+        from src import api_app
+
+        class StubConfig:
+            def validate_api(self):
+                return []
+
+        class StubSearchService:
+            instances = []
+
+            def __init__(self, config):
+                self.light_calls = 0
+                self.deep_calls = 0
+                self.closed = False
+                StubSearchService.instances.append(self)
+
+            async def check_health(self):
+                self.light_calls += 1
+                return {"service_initialized": True}
+
+            async def check_deep_health(self):
+                self.deep_calls += 1
+                return {
+                    "database_connected": True,
+                    "embedding_available": True,
+                    "reranker_available": True,
+                }
+
+            async def close(self):
+                self.closed = True
+
+        monkeypatch.setattr(api_app.Config, "from_env", lambda: StubConfig())
+        monkeypatch.setattr(api_app, "ArxivSearchService", StubSearchService)
+
+        with TestClient(api_app.app) as client:
+            response = client.get("/health")
+            assert response.status_code == 200
+            assert response.json() == {
+                "status": "healthy",
+                "version": "1.0.0",
+                "service_initialized": True,
+            }
+            service = StubSearchService.instances[-1]
+            assert service.light_calls == 1
+            assert service.deep_calls == 0
+
+        assert StubSearchService.instances[-1].closed is True
+
+    def test_deep_health_endpoint_runs_dependency_checks(self, monkeypatch):
+        """Test `/health/deep` uses the deep service check."""
+        from src import api_app
+
+        class StubConfig:
+            def validate_api(self):
+                return []
+
+        class StubSearchService:
+            instances = []
+
+            def __init__(self, config):
+                self.light_calls = 0
+                self.deep_calls = 0
+                self.closed = False
+                StubSearchService.instances.append(self)
+
+            async def check_health(self):
+                self.light_calls += 1
+                return {"service_initialized": True}
+
+            async def check_deep_health(self):
+                self.deep_calls += 1
+                return {
+                    "database_connected": True,
+                    "embedding_available": False,
+                    "reranker_available": True,
+                }
+
+            async def close(self):
+                self.closed = True
+
+        monkeypatch.setattr(api_app.Config, "from_env", lambda: StubConfig())
+        monkeypatch.setattr(api_app, "ArxivSearchService", StubSearchService)
+
+        with TestClient(api_app.app) as client:
+            response = client.get("/health/deep")
+            assert response.status_code == 200
+            assert response.json() == {
+                "status": "degraded",
+                "version": "1.0.0",
+                "service_initialized": True,
+                "database_connected": True,
+                "embedding_available": False,
+                "reranker_available": True,
+            }
+            service = StubSearchService.instances[-1]
+            assert service.light_calls == 0
+            assert service.deep_calls == 1
+
+        assert StubSearchService.instances[-1].closed is True

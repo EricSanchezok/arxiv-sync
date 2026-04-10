@@ -12,6 +12,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api.schemas import (
+    DeepHealthResponse,
     ErrorResponse,
     HealthResponse,
     SearchRequest,
@@ -51,6 +52,10 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     _logger.info("Shutting down ArXiv Search API...")
+    if _search_service:
+        await _search_service.close()
+    _search_service = None
+    _config = None
     _logger.info("ArXiv Search API stopped")
 
 
@@ -78,9 +83,9 @@ app.add_middleware(
 @app.get("/health", response_model=HealthResponse, tags=["Health"])
 async def health_check():
     """
-    Check API service health.
+    Check lightweight API service health.
 
-    Returns status of database, embedding, and reranker services.
+    This endpoint only verifies that the API process is initialized.
     """
     if not _search_service or not _config:
         raise HTTPException(status_code=503, detail="Service not initialized")
@@ -88,8 +93,29 @@ async def health_check():
     health = await _search_service.check_health()
 
     return HealthResponse(
-        status="healthy" if health["database_connected"] else "degraded",
+        status="healthy" if health["service_initialized"] else "degraded",
         version="1.0.0",
+        service_initialized=health["service_initialized"],
+    )
+
+
+@app.get("/health/deep", response_model=DeepHealthResponse, tags=["Health"])
+async def deep_health_check():
+    """
+    Check deep API health.
+
+    This endpoint performs live dependency checks against database and model services.
+    """
+    if not _search_service or not _config:
+        raise HTTPException(status_code=503, detail="Service not initialized")
+
+    health = await _search_service.check_deep_health()
+    all_healthy = all(health.values())
+
+    return DeepHealthResponse(
+        status="healthy" if all_healthy else "degraded",
+        version="1.0.0",
+        service_initialized=True,
         database_connected=health["database_connected"],
         embedding_available=health["embedding_available"],
         reranker_available=health["reranker_available"],

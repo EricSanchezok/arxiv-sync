@@ -135,7 +135,8 @@ The Search API provides semantic search over the arXiv paper database with optio
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/health` | Health check |
+| `GET` | `/health` | Lightweight process health check |
+| `GET` | `/health/deep` | Deep dependency health check |
 | `POST` | `/search` | Search papers (recommended) |
 | `GET` | `/search` | Search papers (query params) |
 
@@ -270,7 +271,9 @@ curl -X POST http://localhost:8000/search \
 curl "http://localhost:8000/search?query=machine+learning&categories=cs.AI,cs.LG&top_k=5"
 ```
 
-### Health Check
+### Health Checks
+
+Lightweight health check:
 
 ```bash
 curl http://localhost:8000/health
@@ -281,6 +284,22 @@ Response:
 {
   "status": "healthy",
   "version": "1.0.0",
+  "service_initialized": true
+}
+```
+
+Deep dependency health check:
+
+```bash
+curl http://localhost:8000/health/deep
+```
+
+Response:
+```json
+{
+  "status": "healthy",
+  "version": "1.0.0",
+  "service_initialized": true,
   "database_connected": true,
   "embedding_available": true,
   "reranker_available": true
@@ -413,7 +432,8 @@ pytest tests/test_api.py -v
 
 ### Search API Issues
 
-- Check all services are healthy: `GET /health`
+- Check API readiness: `GET /health`
+- Check external dependencies in depth: `GET /health/deep`
 - Verify `query` is provided for semantic/hybrid modes
 - Check date format is YYYY-MM-DD
 

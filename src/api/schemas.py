@@ -253,10 +253,18 @@ class ErrorResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    """Health check response."""
+    """Lightweight health check response."""
 
     status: str = Field(description="Service status")
     version: str = Field(description="API version")
-    database_connected: bool = Field(description="Database connection status")
+    service_initialized: bool = Field(
+        description="Whether the search service is initialized and ready to accept requests"
+    )
+
+
+class DeepHealthResponse(HealthResponse):
+    """Deep health check response with dependency status."""
+
+    database_connected: bool = Field(description="Database connectivity status")
     embedding_available: bool = Field(description="Embedding service status")
     reranker_available: bool = Field(description="Reranker service status")
