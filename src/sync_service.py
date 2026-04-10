@@ -52,6 +52,7 @@ class DayStats:
     saved: int = 0
     failed_embeddings: int = 0
     failed_saves: int = 0
+    error: Optional[str] = None
 
 
 class SyncService:
@@ -69,6 +70,7 @@ class SyncService:
     def __init__(self, config: Config):
         self.logger = get_logger("SyncService")
         self.config = config
+        self._closed = False
 
         # Initialize components
         self.fetcher = ArxivFetcher()
@@ -254,11 +256,31 @@ class SyncService:
             self.stats.failed_saves += day_stats.failed_saves
 
         except Exception as e:
+            day_stats.error = str(e)
             self.logger.error(
                 f"Error processing {target_date.strftime('%Y-%m-%d')}: {e}"
             )
 
         return day_stats
+
+    async def close(self) -> None:
+        """Close owned resources."""
+        if self._closed:
+            return
+
+        close_methods = []
+        for resource in (self.fetcher, self.database):
+            close_method = getattr(resource, "close", None)
+            if callable(close_method):
+                close_methods.append(close_method())
+
+        self._closed = True
+
+        if close_methods:
+            results = await asyncio.gather(*close_methods, return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    self.logger.error(f"Error during service cleanup: {result}")
 
     def _generate_date_range(self, latest_date: datetime) -> List[datetime]:
         """

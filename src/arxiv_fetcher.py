@@ -8,17 +8,25 @@ from typing import List
 
 import arxiv
 
-from .models import ArxivPaper
 from .logger import get_logger
+from .models import ArxivPaper
 
 
 class ArxivFetcher:
     """Fetch papers from arXiv API."""
 
-    def __init__(self):
+    def __init__(
+        self,
+        page_size: int = 100,
+        delay_seconds: float = 3.0,
+        num_retries: int = 3,
+    ):
         self.logger = get_logger("ArxivFetcher")
-        # Optimize for bulk fetching: larger page size, minimal delay
-        self._client = arxiv.Client(page_size=500, delay_seconds=1)
+        self._client = arxiv.Client(
+            page_size=page_size,
+            delay_seconds=delay_seconds,
+            num_retries=num_retries,
+        )
 
     async def fetch_papers_for_date(self, target_date: datetime) -> List[ArxivPaper]:
         """
@@ -30,52 +38,50 @@ class ArxivFetcher:
         Returns:
             List of ArxivPaper objects
         """
-        # Build query for papers submitted on this date
-        start_str = target_date.strftime("%Y%m%d")
-        next_day = target_date + timedelta(days=1)
-        end_str = next_day.strftime("%Y%m%d")
-        query = f"submittedDate:[{start_str} TO {end_str}]"
+        start_date = target_date.replace(hour=0, minute=0, second=0, microsecond=0)
+        end_date = start_date + timedelta(days=1)
+        query = self._build_date_query(start_date, end_date)
 
         self.logger.info(f"Fetching papers for {target_date.strftime('%Y-%m-%d')}")
 
-        try:
-            search = arxiv.Search(
-                query=query, sort_by=arxiv.SortCriterion.SubmittedDate
-            )
+        search = arxiv.Search(
+            query=query,
+            sort_by=arxiv.SortCriterion.SubmittedDate,
+            sort_order=arxiv.SortOrder.Ascending,
+        )
 
-            # Run synchronous arxiv client in thread pool
-            results = await asyncio.to_thread(
-                self._fetch_results, search, max_results=10000
-            )
+        results = await asyncio.to_thread(self._fetch_results, search)
 
-            # Convert to ArxivPaper objects
-            papers = []
-            for result in results:
-                try:
-                    paper = ArxivPaper.from_arxiv_result(result)
-                    papers.append(paper)
-                except Exception as e:
-                    self.logger.warning(f"Failed to process result: {e}")
+        papers = []
+        for result in results:
+            try:
+                paper = ArxivPaper.from_arxiv_result(result)
+                papers.append(paper)
+            except Exception as e:
+                self.logger.warning(f"Failed to process result: {e}")
 
-            self.logger.info(
-                f"Fetched {len(papers)} papers for {target_date.strftime('%Y-%m-%d')}"
-            )
-            return papers
+        self.logger.info(
+            f"Fetched {len(papers)} papers for {target_date.strftime('%Y-%m-%d')}"
+        )
+        return papers
 
-        except Exception as e:
-            self.logger.error(f"Failed to fetch papers: {e}")
-            return []
+    async def close(self) -> None:
+        """Close resources held by the underlying arxiv client."""
+        session = getattr(self._client, "_session", None)
+        if session is not None:
+            close_method = getattr(session, "close", None)
+            if callable(close_method):
+                await asyncio.to_thread(close_method)
 
-    def _fetch_results(
-        self, search: arxiv.Search, max_results: int
-    ) -> List[arxiv.Result]:
+    def _build_date_query(self, start_date: datetime, end_date: datetime) -> str:
+        """Build an arXiv submittedDate query for a UTC date range."""
+        start_str = start_date.strftime("%Y%m%d%H%M")
+        end_str = end_date.strftime("%Y%m%d%H%M")
+        return f"submittedDate:[{start_str} TO {end_str}]"
+
+    def _fetch_results(self, search: arxiv.Search) -> List[arxiv.Result]:
         """Synchronous wrapper for arxiv search."""
         results = []
-        try:
-            for result in self._client.results(search):
-                results.append(result)
-                if max_results > 0 and len(results) >= max_results:
-                    break
-        except arxiv.UnexpectedEmptyPageError:
-            pass
+        for result in self._client.results(search):
+            results.append(result)
         return results

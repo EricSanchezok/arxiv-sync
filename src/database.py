@@ -47,6 +47,7 @@ class ZillizDatabase:
         self.timeout = aiohttp.ClientTimeout(total=120, connect=10, sock_read=60)
         self.max_retries = 5
         self.retry_delays = [1, 2, 4, 8, 16]
+        self._session: Optional[aiohttp.ClientSession] = None
 
         self.logger.info(
             f"ZillizDatabase initialized for collection: {collection_name}"
@@ -185,6 +186,22 @@ class ZillizDatabase:
             self.logger.error(f"Failed to get latest date: {e}")
             return None
 
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Get or create the shared aiohttp session."""
+        if self._session is None or self._session.closed:
+            connector = aiohttp.TCPConnector(limit=10, limit_per_host=5)
+            self._session = aiohttp.ClientSession(
+                timeout=self.timeout,
+                connector=connector,
+            )
+        return self._session
+
+    async def close(self) -> None:
+        """Close the shared aiohttp session."""
+        if self._session is not None and not self._session.closed:
+            await self._session.close()
+        self._session = None
+
     async def _make_request(
         self, endpoint: str, data: Dict[str, Any]
     ) -> Dict[str, Any]:
@@ -195,49 +212,37 @@ class ZillizDatabase:
             "Authorization": f"Bearer {self.token}",
             "Content-Type": "application/json",
         }
+        session = await self._get_session()
+        last_exception = None
 
-        connector = aiohttp.TCPConnector(limit=10, limit_per_host=5)
+        for attempt in range(self.max_retries):
+            try:
+                async with session.post(url, json=data, headers=headers) as response:
+                    if response.status >= 500:
+                        raise aiohttp.ClientError(f"Server error: {response.status}")
 
-        async with aiohttp.ClientSession(
-            timeout=self.timeout, connector=connector
-        ) as session:
-            last_exception = None
+                    response.raise_for_status()
+                    result = await response.json()
 
-            for attempt in range(self.max_retries):
-                try:
-                    async with session.post(
-                        url, json=data, headers=headers
-                    ) as response:
-                        if response.status >= 500:
-                            raise aiohttp.ClientError(
-                                f"Server error: {response.status}"
+                    if isinstance(result, dict):
+                        code = result.get("code")
+                        if code is not None and code != 0:
+                            raise ValueError(
+                                f"API error {code}: {result.get('message', '')}"
                             )
 
-                        response.raise_for_status()
-                        result = await response.json()
+                    return result
 
-                        # Check for API error codes
-                        if isinstance(result, dict):
-                            code = result.get("code")
-                            if code is not None and code != 0:
-                                raise ValueError(
-                                    f"API error {code}: {result.get('message', '')}"
-                                )
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                last_exception = e
+                if attempt + 1 < self.max_retries:
+                    delay = self.retry_delays[min(attempt, len(self.retry_delays) - 1)]
+                    self.logger.warning(
+                        f"Retry {attempt + 1}/{self.max_retries} after {delay}s: {e}"
+                    )
+                    await asyncio.sleep(delay)
 
-                        return result
-
-                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                    last_exception = e
-                    if attempt + 1 < self.max_retries:
-                        delay = self.retry_delays[
-                            min(attempt, len(self.retry_delays) - 1)
-                        ]
-                        self.logger.warning(
-                            f"Retry {attempt + 1}/{self.max_retries} after {delay}s: {e}"
-                        )
-                        await asyncio.sleep(delay)
-
-            raise Exception(f"All {self.max_retries} retries failed: {last_exception}")
+        raise Exception(f"All {self.max_retries} retries failed: {last_exception}")
 
     async def hybrid_search(
         self,
