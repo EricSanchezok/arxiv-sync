@@ -12,7 +12,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import List, Optional, Tuple
 
-from .arxiv_fetcher import ArxivFetcher
+from .arxiv_fetcher import (
+    ArxivFetcher,
+    ArxivRateLimitError,
+    ArxivTransientError,
+)
 from .config import Config
 from .database import ZillizDatabase
 from .logger import get_logger
@@ -32,6 +36,9 @@ class SyncStats:
     total_skipped: int = 0
     failed_embeddings: int = 0
     failed_saves: int = 0
+    arxiv_rate_limits: int = 0
+    arxiv_transient_failures: int = 0
+    arxiv_retry_attempts: int = 0
     days_processed: int = 0
     last_sync_time: Optional[str] = None
 
@@ -52,6 +59,9 @@ class DayStats:
     saved: int = 0
     failed_embeddings: int = 0
     failed_saves: int = 0
+    fetch_attempts: int = 0
+    rate_limited: bool = False
+    transient_failure: bool = False
     error: Optional[str] = None
 
 
@@ -73,7 +83,14 @@ class SyncService:
         self._closed = False
 
         # Initialize components
-        self.fetcher = ArxivFetcher()
+        self.fetcher = ArxivFetcher(
+            page_size=config.arxiv_page_size,
+            delay_seconds=config.arxiv_delay_seconds,
+            num_retries=config.arxiv_num_retries,
+            retry_count=config.arxiv_retry_count,
+            retry_backoff_seconds=config.arxiv_retry_backoff_seconds,
+            retry_backoff_max_seconds=config.arxiv_retry_backoff_max_seconds,
+        )
         self.database = ZillizDatabase(
             base_url=config.zilliz_base_url,
             token=config.zilliz_token,
@@ -218,9 +235,19 @@ class SyncService:
 
         try:
             # Step 1: Fetch papers
-            papers = await self.fetcher.fetch_papers_for_date(target_date)
+            fetch_outcome = await self.fetcher.fetch_papers_with_metadata(target_date)
+            papers = fetch_outcome.papers
+            day_stats.fetch_attempts = fetch_outcome.attempts
+            day_stats.rate_limited = fetch_outcome.rate_limited
+            day_stats.transient_failure = fetch_outcome.transient_failure
             day_stats.fetched = len(papers)
             self.stats.total_fetched += len(papers)
+            self.stats.arxiv_retry_attempts += max(fetch_outcome.attempts - 1, 0)
+
+            if fetch_outcome.attempts > 1:
+                self.logger.info(
+                    f"Recovered arXiv fetch for {day_stats.date} after {fetch_outcome.attempts} attempts"
+                )
 
             if not papers:
                 return day_stats
@@ -255,10 +282,28 @@ class SyncService:
             self.stats.total_saved += saved
             self.stats.failed_saves += day_stats.failed_saves
 
-        except Exception as e:
-            day_stats.error = str(e)
+        except ArxivRateLimitError as error:
+            day_stats.fetch_attempts = error.attempts
+            day_stats.rate_limited = True
+            day_stats.error = str(error)
+            self.stats.arxiv_rate_limits += 1
+            self.stats.arxiv_retry_attempts += max(error.attempts - 1, 0)
             self.logger.error(
-                f"Error processing {target_date.strftime('%Y-%m-%d')}: {e}"
+                f"Rate limited while processing {target_date.strftime('%Y-%m-%d')}: {error}"
+            )
+        except ArxivTransientError as error:
+            day_stats.fetch_attempts = error.attempts
+            day_stats.transient_failure = True
+            day_stats.error = str(error)
+            self.stats.arxiv_transient_failures += 1
+            self.stats.arxiv_retry_attempts += max(error.attempts - 1, 0)
+            self.logger.error(
+                f"Transient arXiv failure for {target_date.strftime('%Y-%m-%d')}: {error}"
+            )
+        except Exception as error:
+            day_stats.error = str(error)
+            self.logger.error(
+                f"Error processing {target_date.strftime('%Y-%m-%d')}: {error}"
             )
 
         return day_stats

@@ -11,6 +11,7 @@ A lightweight service to sync arXiv papers to Zilliz Cloud vector database, with
 - **SiliconFlow Integration**: Uses SiliconFlow API for embeddings and reranking
 - **Concurrent Processing**: Parallel embedding generation for efficiency
 - **Automatic Retry**: Built-in retry logic for API calls
+- **arXiv Backoff Control**: Explicit rate-limit and transient-failure backoff for fetch operations
 
 ## Architecture
 
@@ -94,6 +95,12 @@ cp .env.example .env
 | `SYNC_INTERVAL_MINUTES` | 15 | How often to check for new papers |
 | `ROLLBACK_DAYS` | 7 | Days to look back for missed papers |
 | `DB_BATCH_SIZE` | 64 | Papers per database batch |
+| `ARXIV_PAGE_SIZE` | 100 | Papers requested per arXiv API page |
+| `ARXIV_DELAY_SECONDS` | 3.0 | Delay between arXiv API requests |
+| `ARXIV_NUM_RETRIES` | 3 | Internal retries used by the `arxiv` client |
+| `ARXIV_RETRY_COUNT` | 2 | Additional fetch retries after rate limits or transient API failures |
+| `ARXIV_RETRY_BACKOFF_SECONDS` | 30 | Initial backoff before retrying arXiv fetch failures |
+| `ARXIV_RETRY_BACKOFF_MAX_SECONDS` | 300 | Maximum arXiv fetch backoff |
 | `API_HOST` | `0.0.0.0` | Search API host |
 | `API_PORT` | `8000` | Search API port |
 

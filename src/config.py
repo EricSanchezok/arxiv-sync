@@ -33,9 +33,13 @@ class Config:
     rollback_days: int = 7
     db_batch_size: int = 64
 
-    # Retry settings
-    historical_retry_count: int = 3
-    historical_retry_interval: int = 30  # seconds
+    # arXiv fetch settings
+    arxiv_page_size: int = 100
+    arxiv_delay_seconds: float = 3.0
+    arxiv_num_retries: int = 3
+    arxiv_retry_count: int = 2
+    arxiv_retry_backoff_seconds: int = 30
+    arxiv_retry_backoff_max_seconds: int = 300
 
     # API Server settings
     api_host: str = "0.0.0.0"
@@ -60,6 +64,17 @@ class Config:
             sync_interval_minutes=int(os.getenv("SYNC_INTERVAL_MINUTES", "15")),
             rollback_days=int(os.getenv("ROLLBACK_DAYS", "7")),
             db_batch_size=int(os.getenv("DB_BATCH_SIZE", "64")),
+            # arXiv fetch settings
+            arxiv_page_size=int(os.getenv("ARXIV_PAGE_SIZE", "100")),
+            arxiv_delay_seconds=float(os.getenv("ARXIV_DELAY_SECONDS", "3.0")),
+            arxiv_num_retries=int(os.getenv("ARXIV_NUM_RETRIES", "3")),
+            arxiv_retry_count=int(os.getenv("ARXIV_RETRY_COUNT", "2")),
+            arxiv_retry_backoff_seconds=int(
+                os.getenv("ARXIV_RETRY_BACKOFF_SECONDS", "30")
+            ),
+            arxiv_retry_backoff_max_seconds=int(
+                os.getenv("ARXIV_RETRY_BACKOFF_MAX_SECONDS", "300")
+            ),
             # API Server
             api_host=os.getenv("API_HOST", "0.0.0.0"),
             api_port=int(os.getenv("API_PORT", "8000")),

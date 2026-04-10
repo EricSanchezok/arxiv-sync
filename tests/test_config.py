@@ -15,6 +15,12 @@ def test_config_defaults():
     assert config.rollback_days == 7
     assert config.embedding_concurrency == 8
     assert config.db_batch_size == 64
+    assert config.arxiv_page_size == 100
+    assert config.arxiv_delay_seconds == 3.0
+    assert config.arxiv_num_retries == 3
+    assert config.arxiv_retry_count == 2
+    assert config.arxiv_retry_backoff_seconds == 30
+    assert config.arxiv_retry_backoff_max_seconds == 300
     assert config.embedding_dimension == 4096
     assert config.embedding_model == "Qwen/Qwen3-Embedding-8B"
     assert config.reranker_model == "Qwen/Qwen3-Reranker-8B"
@@ -49,6 +55,12 @@ def test_config_from_env(monkeypatch):
     monkeypatch.setenv("RERANKER_MODEL", "custom-reranker-model")
     monkeypatch.setenv("SYNC_INTERVAL_MINUTES", "30")
     monkeypatch.setenv("ROLLBACK_DAYS", "14")
+    monkeypatch.setenv("ARXIV_PAGE_SIZE", "150")
+    monkeypatch.setenv("ARXIV_DELAY_SECONDS", "4.5")
+    monkeypatch.setenv("ARXIV_NUM_RETRIES", "5")
+    monkeypatch.setenv("ARXIV_RETRY_COUNT", "4")
+    monkeypatch.setenv("ARXIV_RETRY_BACKOFF_SECONDS", "45")
+    monkeypatch.setenv("ARXIV_RETRY_BACKOFF_MAX_SECONDS", "600")
 
     config = Config.from_env()
 
@@ -58,6 +70,12 @@ def test_config_from_env(monkeypatch):
     assert config.reranker_model == "custom-reranker-model"
     assert config.sync_interval_minutes == 30
     assert config.rollback_days == 14
+    assert config.arxiv_page_size == 150
+    assert config.arxiv_delay_seconds == 4.5
+    assert config.arxiv_num_retries == 5
+    assert config.arxiv_retry_count == 4
+    assert config.arxiv_retry_backoff_seconds == 45
+    assert config.arxiv_retry_backoff_max_seconds == 600
 
 
 def test_config_fallback_env_vars(monkeypatch):
